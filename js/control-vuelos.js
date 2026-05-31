@@ -358,6 +358,13 @@ function crearTarjeta(vuelo) {
   fecha.className = "molecule-card-body__date atom-mono";
   fecha.textContent = formatearFecha(vuelo.fecha);
 
+  // El elemento fecha también muestra el countdown cuando el vuelo es pendiente.
+  // Se le asigna data-countdown-id para que tickCountdowns() lo encuentre.
+  if (vuelo.estado === "pendiente") {
+    fecha.dataset.countdownId = vuelo.id;
+    fecha.textContent = calcularCountdown(vuelo.fechaMs);
+  }
+
   body.appendChild(nombre);
   body.appendChild(tipo);
   body.appendChild(objetivo);
@@ -405,11 +412,11 @@ function crearTarjeta(vuelo) {
  */
 function agregarEventosHover(tarjeta) {
   tarjeta.addEventListener("mouseover", function () {
-    this.classList.add("organism-launch-card--hover");
+    this.classList.add("is-hovered");
   });
 
   tarjeta.addEventListener("mouseout", function () {
-    this.classList.remove("organism-launch-card--hover");
+    this.classList.remove("is-hovered");
   });
 }
 
@@ -666,6 +673,126 @@ function actualizarEstadisticas() {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
+//  SECCIÓN 11 — CONTADOR REGRESIVO EN VIVO (T-MINUS)
+//
+//  Muestra en cada tarjeta pendiente el tiempo exacto que falta para
+//  el lanzamiento en formato T-DD:HH:MM:SS, actualizándose cada segundo.
+//  Cuando el contador llega a cero, dispara una animación de ignición
+//  directamente sobre la tarjeta afectada, sin recargar el grid.
+//
+//  Funciones:
+//    · calcularCountdown(fechaMs)  → string con el tiempo restante
+//    · tickCountdowns()            → actualiza todos los contadores vivos
+//    · dispararIgnicion(id)        → animación de ignición en la tarjeta
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Calcula el tiempo restante entre ahora y fechaMs y lo devuelve
+ * como string con formato T-DD:HH:MM:SS o T+00:00:00 si ya pasó.
+ * @param {number} fechaMs - Timestamp del lanzamiento en milisegundos
+ * @returns {string} Tiempo restante formateado
+ */
+function calcularCountdown(fechaMs) {
+  const diff = fechaMs - Date.now();
+  if (diff <= 0) return "T+00:00:00";
+
+  const totalSeg = Math.floor(diff / 1000);
+  const dias  = Math.floor(totalSeg / 86400);
+  const horas = Math.floor((totalSeg % 86400) / 3600);
+  const mins  = Math.floor((totalSeg % 3600) / 60);
+  const segs  = totalSeg % 60;
+
+  const hh = String(horas).padStart(2, "0");
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(segs).padStart(2, "0");
+
+  if (dias > 0) {
+    return `T-${dias}D ${hh}:${mm}:${ss}`;
+  }
+  return `T-${hh}:${mm}:${ss}`;
+}
+
+/**
+ * Recorre todos los elementos con data-countdown-id en el DOM y
+ * actualiza su texto con el tiempo restante calculado en tiempo real.
+ * Si el contador de un vuelo llega a cero, dispara la animación de
+ * ignición en su tarjeta (sin necesidad de re-renderizar el grid).
+ */
+function tickCountdowns() {
+  const elementos = document.querySelectorAll("[data-countdown-id]");
+  elementos.forEach(el => {
+    const id    = el.dataset.countdownId;
+    const vuelo = lanzamientos.find(v => v.id === id);
+    if (!vuelo || vuelo.estado !== "pendiente") return;
+
+    const texto = calcularCountdown(vuelo.fechaMs);
+    el.textContent = texto;
+
+    // Si ya llegó a cero, disparar ignición textual
+    if (texto === "T+00:00:00") {
+      dispararIgnicion(id);
+    }
+  });
+}
+
+/**
+ * Ejecuta una secuencia textual de ignición directamente sobre los
+ * elementos de texto de la tarjeta (fecha y badge), sin CSS ni style.
+ * Muestra los mensajes de la sala de control uno por uno usando setInterval.
+ * No modifica el estado del lanzamiento (eso lo hace el monitor en Sección 8).
+ * @param {string} id - ID del lanzamiento que acaba de ser lanzado
+ */
+function dispararIgnicion(id) {
+  const tarjeta = document.querySelector(`.organism-launch-card[data-id="${id}"]`);
+  if (!tarjeta || tarjeta.dataset.ignicionActiva) return;
+
+  // Marcar para no disparar múltiples veces
+  tarjeta.dataset.ignicionActiva = "true";
+
+  // Encontrar el elemento de fecha/countdown de esta tarjeta
+  const elFecha = tarjeta.querySelector("[data-countdown-id]");
+
+  // Secuencia de textos que se muestran uno tras otro en el elemento de fecha,
+  // simulando la cuenta de ignición de la sala de control real.
+  const secuencia = [
+    "🔴 T-00:00:00",
+    "⚡ IGNITION SEQUENCE START",
+    "🔥 MAIN ENGINE START",
+    "🚀 LIFTOFF — GODSPEED",
+    "✅ LANZAMIENTO CONFIRMADO"
+  ];
+
+  let paso = 0;
+  const intervaloIgnicion = setInterval(() => {
+    if (elFecha) elFecha.textContent = secuencia[paso];
+    paso++;
+    if (paso >= secuencia.length) {
+      clearInterval(intervaloIgnicion);
+      // Restaurar el texto de fecha normal al terminar la secuencia
+      if (elFecha) elFecha.textContent = formatearFecha(
+        lanzamientos.find(v => v.id === id)?.fecha || ""
+      );
+    }
+  }, 600);
+
+  // También actualizar el badge de estado visualmente con texto
+  const badge = tarjeta.querySelector(".atom-badge");
+  if (badge) {
+    const textoOriginal = badge.textContent;
+    let parpadeos = 0;
+    const intervaloBadge = setInterval(() => {
+      badge.textContent = parpadeos % 2 === 0 ? "⬆ LANZANDO..." : textoOriginal;
+      parpadeos++;
+      if (parpadeos >= 8) {
+        clearInterval(intervaloBadge);
+        badge.textContent = "LANZADO";
+      }
+    }, 400);
+  }
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
 //  SECCIÓN 10 — INICIALIZACIÓN
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -691,8 +818,14 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("grupo-filtros").addEventListener("click", manejarFiltros);
 
   // ── Iniciar intervalo: reloj + monitor automático (cada 1 segundo) ──
-  setInterval(tickRelojYMonitor, 1000);
-  tickRelojYMonitor(); // Ejecutar inmediatamente para no esperar 1 segundo
+  // El mismo intervalo de 1s llama también al ticker de countdowns
+  setInterval(function() {
+    tickRelojYMonitor();
+    tickCountdowns();
+  }, 1000);
+  // Ejecutar inmediatamente para no esperar 1 segundo
+  tickRelojYMonitor();
+  tickCountdowns();
 
   // ── Primer renderizado y estadísticas iniciales ──
   renderizarTarjetas();
